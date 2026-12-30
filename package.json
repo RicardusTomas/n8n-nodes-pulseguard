@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-pulseguard",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Official n8n community node for PulseGuard automation monitoring, silence detection, AI error diagnostics, and 1-click lead replay.",
   "keywords": [
     "n8n-community-node-package",

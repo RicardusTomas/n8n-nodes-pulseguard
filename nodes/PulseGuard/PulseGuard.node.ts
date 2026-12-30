@@ -15,6 +15,7 @@ interface NodeProperty {
 interface NodeExecutionContext {
   getInputData(): Array<{ json: Record<string, unknown> }>;
   getNodeParameter(name: string, itemIndex: number, fallback?: unknown): unknown;
+  continueOnFail(): boolean;
 }
 
 export class PulseGuard {
@@ -92,6 +93,7 @@ export class PulseGuard {
         name: 'lang',
         type: 'options',
         options: [
+          { name: 'Same as Monitor', value: 'monitor' },
           { name: 'English', value: 'en' },
           { name: 'Portuguese (BR)', value: 'pt' },
           { name: 'Spanish', value: 'es' },
@@ -99,7 +101,7 @@ export class PulseGuard {
           { name: 'German', value: 'de' },
           { name: 'Italian', value: 'it' },
         ],
-        default: 'en',
+        default: 'monitor',
         displayOptions: {
           show: {
             operation: ['error'],
@@ -118,32 +120,13 @@ export class PulseGuard {
         },
         description: 'Preserve the incoming item JSON in the Replay Vault for 1-click recovery.',
       },
-      {
-        displayName: 'Idempotency Key',
-        name: 'idempotencyKey',
-        type: 'string',
-        default: '',
-        displayOptions: {
-          show: {
-            operation: ['error'],
-          },
-        },
-        description: 'Optional key (e.g. execution ID) to deduplicate retried error reports.',
-      },
-      {
-        displayName: 'Fail Open (Never Break Workflow)',
-        name: 'failOpen',
-        type: 'boolean',
-        default: true,
-        description:
-          'When enabled, network errors, timeouts, or non-2xx responses from PulseGuard never fail your client workflow.',
-      },
     ] as NodeProperty[],
   };
 
   async execute(this: NodeExecutionContext) {
     const items = this.getInputData();
     const results: Array<{ json: Record<string, unknown> }> = [];
+    let unsavedError = '';
 
     for (let i = 0; i < items.length; i++) {
       const operation = String(this.getNodeParameter('operation', i, 'heartbeat'));
@@ -153,18 +136,8 @@ export class PulseGuard {
       const baseUrl = rawBase.replace(/\/+$/, '');
       const token = String(this.getNodeParameter('monitorToken', i, '')).trim();
       const message = String(this.getNodeParameter('message', i, ''));
-      const failOpen = Boolean(this.getNodeParameter('failOpen', i, true));
 
       if (!token) {
-        if (failOpen) {
-          results.push({
-            json: {
-              ...items[i].json,
-              _pulseguard: { ok: false, warning: 'PulseGuard Monitor Token is missing.' },
-            },
-          });
-          continue;
-        }
         throw new Error('PulseGuard Monitor Token is required.');
       }
 
@@ -173,18 +146,13 @@ export class PulseGuard {
           ? `${baseUrl}/api/ingest/${encodeURIComponent(token)}/error`
           : `${baseUrl}/api/ingest/${encodeURIComponent(token)}/heartbeat`;
 
-      const idempotencyKey =
-        operation === 'error'
-          ? String(this.getNodeParameter('idempotencyKey', i, '')).trim()
-          : '';
-
+      const lang = String(this.getNodeParameter('lang', i, 'monitor'));
       const body: Record<string, unknown> =
         operation === 'error'
           ? {
               message: message || 'Workflow execution failed',
               httpStatus: Number(this.getNodeParameter('httpStatus', i, 500)) || null,
-              lang: String(this.getNodeParameter('lang', i, 'en')),
-              idempotencyKey: idempotencyKey || undefined,
+              lang: lang === 'monitor' ? undefined : lang,
               payload: Boolean(this.getNodeParameter('includePayload', i, true))
                 ? items[i].json
                 : undefined,
@@ -198,38 +166,26 @@ export class PulseGuard {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(8000),
+          // An error report waits for the AI diagnosis and the alerts. A heartbeat must not hold the workflow.
+          signal: AbortSignal.timeout(operation === 'error' ? 60_000 : 10_000),
         });
-
         const responseData = (await res.json().catch(() => ({}))) as Record<string, unknown>;
         if (!res.ok) {
-          const msg = `PulseGuard returned HTTP ${res.status}: ${String(responseData.error ?? 'request failed')}`;
-          if (failOpen) {
-            results.push({
-              json: {
-                ...items[i].json,
-                _pulseguard: { ok: false, status: res.status, warning: msg },
-              },
-            });
-            continue;
-          }
-          throw new Error(msg);
+          throw new Error(
+            `PulseGuard returned HTTP ${res.status}: ${String(responseData.error ?? 'request failed')}`
+          );
         }
-
         results.push({ json: responseData });
       } catch (err) {
-        const warning = err instanceof Error ? err.message : 'PulseGuard request failed';
-        if (failOpen) {
-          results.push({
-            json: {
-              ...items[i].json,
-              _pulseguard: { ok: false, warning },
-            },
-          });
-          continue;
-        }
-        throw err;
+        const error = err instanceof Error ? err.message : String(err);
+        results.push({ json: { ok: false, error } });
+        if (operation === 'error') unsavedError = error;
       }
+    }
+
+    // Monitoring must never stop the workflow it watches, but a lead that was not saved must be visible
+    if (unsavedError && !this.continueOnFail()) {
+      throw new Error(unsavedError);
     }
 
     return [results];
