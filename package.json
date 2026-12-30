@@ -1,0 +1,41 @@
+{
+  "name": "n8n-nodes-pulseguard",
+  "version": "1.0.1",
+  "description": "Official n8n community node for PulseGuard automation monitoring, silence detection, AI error diagnostics, and 1-click lead replay.",
+  "keywords": [
+    "n8n-community-node-package",
+    "n8n",
+    "pulseguard",
+    "monitoring",
+    "watchdog",
+    "alerts",
+    "webhooks"
+  ],
+  "license": "MIT",
+  "homepage": "https://www.pulseguard.com.br",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RicardusTomas/n8n-nodes-pulseguard.git"
+  },
+  "bugs": {
+    "url": "https://github.com/RicardusTomas/n8n-nodes-pulseguard/issues"
+  },
+  "main": "dist/nodes/PulseGuard/PulseGuard.node.js",
+  "scripts": {
+    "build": "tsc",
+    "test": "node -e \"const { PulseGuard } = require('./dist/nodes/PulseGuard/PulseGuard.node.js'); const n = new PulseGuard(); if (!n.description || n.description.name !== 'pulseGuard') process.exit(1); console.log('PulseGuard node smoke test OK');\"",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "files": [
+    "dist"
+  ],
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "nodes": [
+      "dist/nodes/PulseGuard/PulseGuard.node.js"
+    ]
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}
