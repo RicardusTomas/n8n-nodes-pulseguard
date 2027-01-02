@@ -14,7 +14,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const REDACTOR_VERSION = '2026-12-allowlist-v1';\nconst input = $input.first().json || {};\nconst execution = input.execution || {};\nconst workflow = input.workflow || {};\nconst err = execution.error || {};\n\nconst sensitiveParamPattern = /([?&](?:api[-_]?key|access[-_]?token|token|secret|key|auth|signature|sig)=)([^&\\s\"']+)/gi;\nconst bearerPattern = /(Bearer\\s+)[A-Za-z0-9._~+/=-]+/gi;\nconst basicAuthPattern = /(Basic\\s+)[A-Za-z0-9+/=]+/gi;\n\nfunction scrubText(value) {\n  if (typeof value !== 'string') return '';\n  return value\n    .replace(sensitiveParamPattern, '$1[REDACTED]')\n    .replace(bearerPattern, '$1[REDACTED]')\n    .replace(basicAuthPattern, '$1[REDACTED]')\n    .slice(0, 1500);\n}\n\nconst rawStatus = err.httpCode ?? err.statusCode ?? null;\nconst parsedStatus = rawStatus !== null && !Number.isNaN(Number(rawStatus)) ? Number(rawStatus) : null;\n\n// Strict allowlist: never forward raw execution JSON outside n8n.\nconst safeSnapshot = {\n  redactorVersion: REDACTOR_VERSION,\n  workflowName: scrubText(workflow.name || 'Unnamed workflow'),\n  workflowId: scrubText(String(workflow.id || '')),\n  nodeName: scrubText(execution.lastNodeExecuted || err.node?.name || 'Unknown node'),\n  httpStatus: parsedStatus,\n  message: scrubText(err.message || 'Unknown n8n execution error'),\n  executionId: scrubText(String(execution.id || '')),\n  executionUrl: scrubText(execution.url || ''),\n  occurredAt: new Date().toISOString()\n};\n\nreturn [\n  {\n    json: {\n      ...safeSnapshot,\n      payload: safeSnapshot\n    }\n  }\n];"
+        "jsCode": "const REDACTOR_VERSION = '2026-12-allowlist-v1';\nconst input = $input.first().json || {};\nconst execution = input.execution || {};\nconst workflow = input.workflow || {};\nconst err = execution.error || input.trigger?.error || {};\n\nconst sensitiveParamPattern = /([?&](?:api[-_]?key|access[-_]?token|token|secret|key|auth|signature|sig)=)([^&\\s\"']+)/gi;\nconst bearerPattern = /(Bearer\\s+)[A-Za-z0-9._~+/=-]+/gi;\nconst basicAuthPattern = /(Basic\\s+)[A-Za-z0-9+/=]+/gi;\n\nfunction scrubText(value) {\n  if (typeof value !== 'string') return '';\n  return value\n    .replace(sensitiveParamPattern, '$1[REDACTED]')\n    .replace(bearerPattern, '$1[REDACTED]')\n    .replace(basicAuthPattern, '$1[REDACTED]')\n    .slice(0, 1500);\n}\n\nconst rawStatus = err.httpCode ?? err.statusCode ?? null;\nconst parsedStatus = rawStatus !== null && !Number.isNaN(Number(rawStatus)) ? Number(rawStatus) : null;\n\n// Strict allowlist: never forward raw execution JSON outside n8n.\nconst safeSnapshot = {\n  redactorVersion: REDACTOR_VERSION,\n  workflowName: scrubText(workflow.name || 'Unnamed workflow'),\n  workflowId: scrubText(String(workflow.id || '')),\n  nodeName: scrubText(execution.lastNodeExecuted || err.node?.name || 'Unknown node'),\n  httpStatus: parsedStatus,\n  message: scrubText(err.message || 'Unknown n8n execution error'),\n  executionId: scrubText(String(execution.id || '')),\n  executionUrl: scrubText(execution.url || ''),\n  occurredAt: new Date().toISOString()\n};\n\nreturn [{ json: safeSnapshot }];"
       },
       "id": "pg-normalize-redact-2",
       "name": "Normalize & Redact Payload",
@@ -31,7 +31,7 @@
         "url": "https://www.pulseguard.com.br/api/ingest/YOUR_PULSEGUARD_MONITOR_TOKEN/error",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\n  \"message\": {{ JSON.stringify($json.message) }},\n  \"httpStatus\": {{ $json.httpStatus ?? null }},\n  \"nodeName\": {{ JSON.stringify($json.nodeName) }},\n  \"workflowName\": {{ JSON.stringify($json.workflowName) }},\n  \"payload\": {{ JSON.stringify($json.payload) }}\n}",
+        "jsonBody": "={\n  \"message\": {{ JSON.stringify($json.message) }},\n  \"httpStatus\": {{ $json.httpStatus ?? \"null\" }},\n  \"nodeName\": {{ JSON.stringify($json.nodeName) }},\n  \"workflowName\": {{ JSON.stringify($json.workflowName) }}\n}",
         "options": {
           "timeout": 10000
         }
@@ -58,7 +58,7 @@
           "conditions": [
             {
               "id": "pg-cond-has-diagnosis",
-              "leftValue": "={{ $json.incident && $json.incident.diagnosis && $json.incident.diagnosis.rootCause ? $json.incident.diagnosis.rootCause : \"\" }}",
+              "leftValue": "={{ $json.diagnosis?.rootCause || \"\" }}",
               "rightValue": "",
               "operator": {
                 "type": "string",
@@ -87,7 +87,7 @@
             {
               "id": "pg-ai-severity",
               "name": "severity",
-              "value": "={{ $json.incident?.diagnosis?.severity || 'high' }}",
+              "value": "={{ $json.diagnosis?.severity || 'high' }}",
               "type": "string"
             },
             {
@@ -99,7 +99,7 @@
             {
               "id": "pg-ai-alert-text",
               "name": "alertText",
-              "value": "={{ 'PulseGuard Alert | Workflow: ' + $('Normalize & Redact Payload').item.json.workflowName + ' | Node: ' + $('Normalize & Redact Payload').item.json.nodeName + '\\nRoot cause: ' + ($json.incident?.diagnosis?.rootCause || 'Unknown') + '\\nSummary: ' + ($json.incident?.diagnosis?.summary || '') + '\\nNext steps: ' + (Array.isArray($json.incident?.diagnosis?.fixSteps) ? $json.incident.diagnosis.fixSteps.join(' | ') : '') + '\\nReplay Vault: https://www.pulseguard.com.br/app' }}",
+              "value": "={{ 'PulseGuard Alert | Workflow: ' + $('Normalize & Redact Payload').item.json.workflowName + ' | Node: ' + $('Normalize & Redact Payload').item.json.nodeName + '\\nRoot cause: ' + ($json.diagnosis?.rootCause || 'Unknown') + '\\nSummary: ' + ($json.diagnosis?.plainExplanation || '') + '\\nNext steps: ' + (Array.isArray($json.diagnosis?.fixSteps) ? $json.diagnosis.fixSteps.join(' | ') : '') + '\\nReplay Vault: https://www.pulseguard.com.br/app' }}",
               "type": "string"
             }
           ]
@@ -173,8 +173,8 @@
     },
     {
       "parameters": {
-        "content": "## Setup Guide (2 min)\n1. Create a free monitor in **PulseGuard** (`https://www.pulseguard.com.br`) — 2 workflows are free forever with no credit card required.\n2. Copy your unique monitor token (`pg_...`) and replace `YOUR_PULSEGUARD_MONITOR_TOKEN` inside the **Send Error to PulseGuard** HTTP Request node URL.\n3. Replace `https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK` inside **Send Team Alert Webhook** with your Slack incoming webhook, Discord webhook, or custom team notification endpoint.\n4. In every critical production workflow, open **Settings -> Error Workflow** and select this reusable template so any uncaught failure is automatically captured, diagnosed, and queued for safe replay.",
-        "height": 260,
+        "content": "## Setup Guide (2 min)\n1. Create a monitor in **PulseGuard** (`https://www.pulseguard.com.br`). The 14-day free trial covers 2 workflows with no credit card required.\n2. Copy your unique monitor token (`pg_...`) and replace `YOUR_PULSEGUARD_MONITOR_TOKEN` inside the **Send Error to PulseGuard** HTTP Request node URL.\n3. Replace `https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK` inside **Send Team Alert Webhook** with your Slack incoming webhook, Discord webhook, or custom team notification endpoint.\n4. In every critical production workflow, open **Settings -> Error Workflow** and select this reusable template so any uncaught failure is automatically captured and diagnosed.\n5. Optional, for 1-click lead replay: n8n does not hand the lead to an Error Workflow. Import the template at `https://www.pulseguard.com.br/templates` and follow its **Save the lead for Replay** note.",
+        "height": 340,
         "width": 540,
         "color": 4
       },
@@ -184,7 +184,7 @@
       "typeVersion": 1,
       "position": [
         180,
-        0
+        -60
       ]
     },
     {

@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "declaration": true
   },
-  "include": ["nodes/**/*.ts"]
+  "include": ["nodes/**/*.ts", "credentials/**/*.ts"]
 }
